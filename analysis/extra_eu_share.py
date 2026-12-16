@@ -31,21 +31,34 @@ def query(**kw):
         try:
             return comext(**kw)
         except Exception as e:  # Comext often answers 504 under load
-            print(f"  retry {attempt + 1}: {e}", file=sys.stderr)
+            print(f"  retry {attempt + 1}: {e}", flush=True)
             time.sleep(20 * (attempt + 1))
     raise RuntimeError("Comext did not answer")
+
+
+CACHE = os.environ.get("COMEXT_CACHE", os.path.join(os.path.dirname(__file__), "..", ".cache", "extra_eu_share"))
+
+
+def cached(name, **kw):
+    """Run a Comext query once; keep the result on disk so a rerun resumes where it stopped."""
+    os.makedirs(CACHE, exist_ok=True)
+    f = os.path.join(CACHE, name + ".csv")
+    if os.path.exists(f):
+        return pd.read_csv(f, dtype={"product": str, "time": str, "flow": str})
+    rows, _ = query(**kw)
+    df = to_df(rows)
+    df.to_csv(f, index=False)
+    return df
 
 
 def pull():
     ann, mon = [], []
     for code in SCOPE_DF.cn8:
-        print(code, file=sys.stderr)
-        rows, _ = query(freq="A", reporter="EU27_2020", partner=PARTNERS, product=code, flow="1",
-                        indicators=IND, time=YEARS)
-        ann.append(to_df(rows))
-        rows, _ = query(freq="M", reporter="EU27_2020", partner=PARTNERS, product=code, flow="1",
-                        indicators=IND, time=MONTHS)
-        mon.append(to_df(rows))
+        print(code, flush=True)
+        ann.append(cached(f"A_{code}", freq="A", reporter="EU27_2020", partner=PARTNERS, product=code,
+                          flow="1", indicators=IND, time=YEARS))
+        mon.append(cached(f"M{CUR}_{code}", freq="M", reporter="EU27_2020", partner=PARTNERS, product=code,
+                          flow="1", indicators=IND, time=MONTHS))
     return pd.concat(ann, ignore_index=True), pd.concat(mon, ignore_index=True)
 
 
